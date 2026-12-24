@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { BookOpen, Check, ChevronRight, CircleStop, Database, Download, FastForward, FlaskConical, History, LoaderCircle, Pause, Play, RotateCcw, StepForward } from 'lucide-react'
+import { BookOpen, Check, ChevronRight, CircleStop, Database, Download, FastForward, FlaskConical, History, LoaderCircle, Pause, Play, RotateCcw, Save, StepForward } from 'lucide-react'
 import { Toaster, toast } from 'sonner'
 import { api } from '@/lib/api'
 import { covarianceNames, downloadBlob, formatNumber, initNames } from '@/lib/format'
+import { MAX_EXPERIMENT_RECORDS, readRecords, writeRecords } from '@/lib/records'
 import type { Dataset, EMConfig, EMFrame, ExperimentRecord, Metrics, Preset, RunResponse, SweepItem } from '@/types'
 import { DataDialog } from '@/components/DataDialog'
 import { ParameterPanel } from '@/components/ParameterPanel'
@@ -29,10 +30,6 @@ const vizTabs = [
 
 type VizTab = typeof vizTabs[number]['id']
 type Page = 'experiment' | 'theory' | 'history'
-
-function readRecords(): ExperimentRecord[] {
-  try { return JSON.parse(localStorage.getItem('em-studio-records') ?? '[]') as ExperimentRecord[] } catch { return [] }
-}
 
 export default function App() {
   const [page, setPage] = useState<Page>('experiment')
@@ -65,12 +62,22 @@ export default function App() {
   const [records, setRecords] = useState<ExperimentRecord[]>(readRecords)
   const booted = useRef(false)
   const stepRef = useRef<() => Promise<void>>(async () => {})
-  const savedRuns = useRef(new Set<string>())
 
   const frame = frames[currentIndex] ?? null
+  const latestFrame = frames[frames.length - 1] ?? null
   const previous = currentIndex > 0 ? frames[currentIndex - 1] : null
+  const currentRecordSaved = latestFrame !== null && records.some((record) => record.id === `${sessionId}:${latestFrame.iteration}`)
 
-  useEffect(() => { localStorage.setItem('em-studio-records', JSON.stringify(records)) }, [records])
+  const updateRecords = (next: ExperimentRecord[]): boolean => {
+    try {
+      writeRecords(next)
+      setRecords(next)
+      return true
+    } catch {
+      toast.error('实验记录未能保存。请检查浏览器存储权限或空间，并使用“导出记录”备份。')
+      return false
+    }
+  }
 
   const applyResponse = (response: RunResponse, fullRun: boolean) => {
     setSessionId(response.session_id)
@@ -123,15 +130,40 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const saveRecord = (id: string, finalFrame: EMFrame, finalMetrics: Metrics) => {
-    if (!dataset || savedRuns.current.has(id)) return
-    savedRuns.current.add(id)
-    const record: ExperimentRecord = {
-      id, createdAt: new Date().toISOString(), datasetName: dataset.name,
-      config, features, preprocess, iterations: finalFrame.iteration,
-      logLikelihood: finalFrame.log_likelihood, bic: finalMetrics.bic, silhouette: finalMetrics.silhouette,
+  const saveRecord = (id: string, finalFrame: EMFrame, finalMetrics: Metrics, saveMode: 'auto' | 'manual' = 'auto'): boolean => {
+    if (!dataset) return false
+    const recordId = `${id}:${finalFrame.iteration}`
+    if (records.some((record) => record.id === recordId)) {
+      if (saveMode === 'manual') toast.info(`第 ${finalFrame.iteration} 步已经保存过了`)
+      return true
     }
-    setRecords((old) => [record, ...old.filter((item) => item.id !== id)].slice(0, 40))
+    const record: ExperimentRecord = {
+      id: recordId,
+      createdAt: new Date().toISOString(),
+      datasetName: dataset.name,
+      config,
+      features: [...features],
+      preprocess,
+      iterations: finalFrame.iteration,
+      logLikelihood: finalFrame.log_likelihood,
+      bic: finalMetrics.bic,
+      silhouette: finalMetrics.silhouette,
+      converged: finalFrame.converged,
+      stopReason: finalFrame.stop_reason,
+      saveMode,
+    }
+    return updateRecords([record, ...records].slice(0, MAX_EXPERIMENT_RECORDS))
+  }
+
+  const saveCurrentExperiment = () => {
+    if (!latestFrame || !metrics || !sessionId) return
+    if (dirty) { toast.warning('请先应用修改后的参数，再保存当前实验'); return }
+    const saved = saveRecord(sessionId, latestFrame, metrics, 'manual')
+    if (saved && !currentRecordSaved) {
+      toast.success(`已保存第 ${latestFrame.iteration} 步的实验记录`, {
+        action: { label: '查看记录', onClick: () => setPage('history') },
+      })
+    }
   }
 
   const stepOnce = async () => {
@@ -177,8 +209,8 @@ export default function App() {
     try {
       const response = await api.run(dataset.id, features, preprocess, config)
       applyResponse(response, true)
-      saveRecord(response.session_id, response.frame, response.metrics)
-      toast.success(`${response.frame.stop_reason}，共 ${response.frame.iteration} 次迭代；已保存实验记录`)
+      const saved = saveRecord(response.session_id, response.frame, response.metrics)
+      toast.success(`${response.frame.stop_reason}，共 ${response.frame.iteration} 次迭代${saved ? '；已保存实验记录' : ''}`)
     } catch (reason) { toast.error(reason instanceof Error ? reason.message : '运行失败') }
     finally { setBusy(null) }
   }
@@ -251,7 +283,24 @@ export default function App() {
       </header>
 
       {page === 'theory' && <TheoryView onDemo={(kind) => { void loadDemo(kind) }} />}
-      {page === 'history' && <HistoryView records={records} onLoad={(record) => { setConfig(record.config); const valid = record.features.every((feature) => dataset?.columns.includes(feature)); if (valid) setFeatures(record.features); setPreprocess(record.preprocess); setDirty(true); setPage('experiment'); toast.success('参数已载入，请应用到当前数据集') }} onDelete={(id) => setRecords((old) => old.filter((item) => item.id !== id))} onClear={() => { if (window.confirm('确定清空当前浏览器中的全部实验记录吗？')) setRecords([]) }} />}
+      {page === 'history' && (
+        <HistoryView
+          records={records}
+          onLoad={(record) => {
+            setConfig(record.config)
+            const valid = record.features.every((feature) => dataset?.columns.includes(feature))
+            if (valid) setFeatures(record.features)
+            setPreprocess(record.preprocess)
+            setDirty(true)
+            setPage('experiment')
+            toast.success('参数已载入，请应用到当前数据集')
+          }}
+          onDelete={(id) => { updateRecords(records.filter((item) => item.id !== id)) }}
+          onClear={() => {
+            if (window.confirm('确定清空当前浏览器中的全部实验记录吗？')) updateRecords([])
+          }}
+        />
+      )}
 
       {page === 'experiment' && <div className="grid grid-cols-1 xl:grid-cols-[292px_minmax(0,1fr)_310px] 2xl:grid-cols-[308px_minmax(0,1fr)_330px]">
         <ParameterPanel dataset={dataset} config={config} features={features} preprocess={preprocess} dirty={dirty} busy={busy !== null} onOpenData={() => setDataOpen(true)} onConfigChange={updateConfig} onFeaturesChange={updateFeatures} onPreprocessChange={updatePreprocess} onInitialize={() => dataset && void initializeFor(dataset, features, preprocess, config)} onSweep={() => { void startSweep() }} />
@@ -264,6 +313,16 @@ export default function App() {
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
             <span className="flex items-center gap-2 text-xs text-ink-muted"><i className={`h-1.5 w-1.5 rounded-full ${playing ? 'bg-orange' : 'bg-teal'}`} />{busy ? '正在计算，请稍候' : playing ? '正在一步一步更新参数' : frame?.converged ? '本次实验已完成' : '准备好了，可以试试单步运行'}</span>
             <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                title={dirty ? '请先应用修改后的参数' : currentRecordSaved ? '当前进度已保存' : '将当前进度保存到实验记录'}
+                onClick={saveCurrentExperiment}
+                disabled={!latestFrame || !metrics || busy !== null || dirty || currentRecordSaved}
+                className="action-button"
+              >
+                {currentRecordSaved ? <Check size={15} /> : <Save size={15} />}
+                {currentRecordSaved ? '已保存' : '保存记录'}
+              </button>
               <button type="button" title="以当前参数重新初始化" onClick={() => dataset && void initializeFor(dataset, features, preprocess, config)} disabled={!dataset || busy !== null} className="action-button"><RotateCcw size={15} /><span className="hidden sm:inline">重置</span></button>
               <button type="button" onClick={() => { void stepOnce() }} disabled={!frame || busy !== null || !!frame?.converged} className="action-button"><StepForward size={15} />单步</button>
               <button type="button" onClick={togglePlay} disabled={!frame || busy !== null} className="action-button">{playing ? <Pause size={15} /> : <Play size={15} />}{playing ? '暂停' : '连续'}</button>

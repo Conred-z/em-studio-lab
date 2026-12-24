@@ -100,4 +100,7 @@ export interface ExperimentRecord {
   logLikelihood: number
   bic: number
   silhouette: number | null
+  converged?: boolean
+  stopReason?: string
+  saveMode?: 'auto' | 'manual'
 }
