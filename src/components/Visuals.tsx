@@ -17,7 +17,7 @@ function density(x: number, mean: number, variance: number) {
   return Math.exp(-0.5 * ((x - mean) ** 2) / variance) / Math.sqrt(2 * Math.PI * variance)
 }
 
-export function MiniMixture() {
+export function MiniMixture({ active = false }: { active?: boolean }) {
   const width = 180
   const curves = [
     { mean: -1.6, variance: 0.35, weight: 0.75, color: '#d9795b' },
@@ -29,14 +29,17 @@ export function MiniMixture() {
     return `${i === 0 ? 'M' : 'L'}${((i / 54) * width).toFixed(2)},${(50 - density(x, mean, variance) * weight * 80).toFixed(2)}`
   }).join(' ')
   return (
-    <svg viewBox={`0 0 ${width} 58`} className="h-14 w-40" aria-hidden="true">
+    <svg viewBox={`0 0 ${width} 58`} className={`mini-mixture h-14 w-40 ${active ? 'is-active' : ''}`} aria-hidden="true">
       <line x1="0" y1="50" x2={width} y2="50" stroke="#dfe5de" />
-      {curves.map((curve) => <path key={curve.mean} d={`${path(curve.mean, curve.variance, curve.weight)} L${width},50 L0,50 Z`} fill={curve.color} fillOpacity="0.07" stroke={curve.color} strokeOpacity="0.6" strokeWidth="1.4" />)}
+      <g className="mini-mixture-curves">
+        {curves.map((curve) => <path key={curve.mean} d={`${path(curve.mean, curve.variance, curve.weight)} L${width},50 L0,50 Z`} fill={curve.color} fillOpacity="0.07" stroke={curve.color} strokeOpacity="0.6" strokeWidth="1.4" />)}
+      </g>
+      {active && <circle className="mixture-runner" cx="0" cy="50" r="2.4" fill="#d9795b" stroke="#fbfcf9" strokeWidth="1.5" />}
     </svg>
   )
 }
 
-export function LikelihoodSparkline({ frames }: { frames: EMFrame[] }) {
+export function LikelihoodSparkline({ frames, active = false }: { frames: EMFrame[]; active?: boolean }) {
   const width = 260
   const values = frames.map((frame) => frame.log_likelihood)
   const min = Math.min(...values)
@@ -54,7 +57,7 @@ export function LikelihoodSparkline({ frames }: { frames: EMFrame[] }) {
       <line x1="0" y1="44" x2={width} y2="44" stroke="#dce3dc" strokeDasharray="3 4" />
       {points.length > 1 && <path d={`${line} L${width},48 L0,48 Z`} fill="#4f7c6b" fillOpacity="0.06" />}
       {points.length > 1 ? <path d={line} fill="none" stroke="#4f7c6b" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /> : <line x1="0" y1={last[1]} x2={width} y2={last[1]} stroke="#4f7c6b" strokeOpacity="0.3" strokeDasharray="3 5" />}
-      <circle cx={last[0]} cy={last[1]} r="3.5" fill="#d9795b" stroke="#f7f8f5" strokeWidth="2" />
+      <circle className={active ? 'spark-live' : ''} cx={last[0]} cy={last[1]} r="3.5" fill="#d9795b" stroke="#f7f8f5" strokeWidth="2" />
     </svg>
   )
 }

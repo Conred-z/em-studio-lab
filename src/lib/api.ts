@@ -1,4 +1,4 @@
-import type { Dataset, EMConfig, Preset, RunResponse, SweepItem } from '@/types'
+import type { ClassicConfig, ClassicResult, Dataset, EMConfig, Preset, RunResponse, SweepItem } from '@/types'
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, options)
@@ -31,4 +31,6 @@ export const api = {
     request<RunResponse>('/api/em/run', json({ dataset_id: datasetId, features, preprocess, config })),
   sweep: (datasetId: string, features: string[], preprocess: string, config: EMConfig, maxK = 6) =>
     request<{ results: SweepItem[] }>('/api/em/sweep', json({ dataset_id: datasetId, features, preprocess, config, max_k: maxK })),
+  classicRun: (payload: { algorithm: string; dataset_id?: string; features?: string[]; transactions?: string[][]; config: ClassicConfig }) =>
+    request<ClassicResult>('/api/classic/run', json(payload)),
 }

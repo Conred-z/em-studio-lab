@@ -6,7 +6,8 @@ export function formatNumber(value: number | null | undefined, digits = 3) {
 }
 
 export function downloadBlob(content: string, filename: string, type: string) {
-  const blob = new Blob(['\ufeff', content], { type })
+  // CSV callers add their own single UTF-8 BOM; JSON must remain directly parseable.
+  const blob = new Blob([content], { type })
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = url

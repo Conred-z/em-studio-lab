@@ -53,6 +53,9 @@ export interface EMFrame {
   means: number[][]
   covariances: number[][][]
   labels: number[]
+  correct_mask: boolean[] | null
+  mean_confidence: number
+  mean_entropy: number
   responsibilities?: number[][]
   converged: boolean
   stop_reason: string
@@ -66,6 +69,9 @@ export interface Metrics {
   silhouette: number | null
   parameters: number
   runtime_ms: number
+  correct_count: number | null
+  incorrect_count: number | null
+  accuracy: number | null
 }
 
 export interface RunResponse {
@@ -78,6 +84,8 @@ export interface RunResponse {
   frame: EMFrame
   metrics: Metrics
   restarts: number
+  selected_restart: number
+  selected_seed: number
   preprocess: string
 }
 
@@ -103,4 +111,58 @@ export interface ExperimentRecord {
   converged?: boolean
   stopReason?: string
   saveMode?: 'auto' | 'manual'
+  runtimeMs?: number
+  correctCount?: number | null
+  incorrectCount?: number | null
+  accuracy?: number | null
+}
+
+export type ClassicConfig = Record<string, string | number | number[]>
+
+export interface ClassicTreeNode {
+  leaf?: boolean
+  name?: string
+  count?: number
+  children?: ClassicTreeNode[]
+  samples?: number
+  prediction?: number
+  distribution?: number[]
+  impurity?: number
+  depth?: number
+  feature?: number
+  threshold?: number
+  raw_threshold?: number
+  gain?: number
+  left?: ClassicTreeNode
+  right?: ClassicTreeNode
+}
+
+export interface ClassicResult {
+  kind: 'classification' | 'clustering' | 'association'
+  algorithm: string
+  features: string[]
+  config: ClassicConfig
+  points: number[][]
+  true_labels: number[] | null
+  labels: number[]
+  test_mask?: boolean[]
+  confusion?: number[][]
+  metrics: Record<string, number | string | null>
+  boundary?: { x: number[]; y: number[]; labels: number[][] } | null
+  history?: Array<Record<string, number>>
+  tree?: ClassicTreeNode
+  query?: { point: number[]; prediction: number; probabilities: number[] }
+  neighbors?: Array<{ index: number; distance: number; label: number; point: number[] }>
+  estimators?: Array<{ feature: number; threshold: number; raw_threshold: number; polarity: number; alpha: number; weighted_error: number }>
+  sample_weights?: number[]
+  medoids?: number[]
+  centers?: number[][]
+  merges?: Array<Record<string, number>>
+  core_mask?: boolean[]
+  network?: { input: number; hidden: number; output: number; activation: string; parameters: number }
+  transactions?: string[][]
+  itemsets?: Array<{ items: string[]; count: number; support: number; length: number }>
+  rules?: Array<{ antecedent: string[]; consequent: string[]; support: number; confidence: number; lift: number }>
+  levels?: Array<{ level: number; count: number }>
+  sampled_from?: number
 }

@@ -10,6 +10,7 @@ interface Props {
   trueLabels: number[] | null
   showEllipses: boolean
   colorByTruth: boolean
+  showCorrectness: boolean
   selectedPoint: number | null
   onSelectPoint: (index: number) => void
 }
@@ -17,6 +18,8 @@ interface Props {
 const W = 820
 const H = 480
 const M = { left: 62, right: 24, top: 28, bottom: 54 }
+const CORRECT_COLOR = '#1f8a70'
+const INCORRECT_COLOR = '#d95f36'
 
 function extent(values: number[], padding = 0.08) {
   let min = Math.min(...values)
@@ -26,7 +29,22 @@ function extent(values: number[], padding = 0.08) {
   return [min - pad, max + pad] as const
 }
 
-function OneDimensionalPlot({ points, frame, features, colors, selectedPoint, onSelectPoint }: Props) {
+function CorrectnessLegend({ frame }: { frame: EMFrame }) {
+  if (!frame.correct_mask) return null
+  const correct = frame.correct_mask.reduce((total, value) => total + (value ? 1 : 0), 0)
+  const incorrect = frame.correct_mask.length - correct
+  return (
+    <g transform={`translate(${W - M.right - 202} ${M.top + 8})`} pointerEvents="none" data-testid="correctness-legend">
+      <rect width={202} height={30} rx={7} fill="#fbfcf9" fillOpacity={0.94} stroke="#e2e7df" />
+      <circle cx={14} cy={15} r={3.8} fill={CORRECT_COLOR} />
+      <text x={24} y={19} fill="#42554c" fontSize={12}>正确 {correct}</text>
+      <path d="M99 11L107 19M99 19L107 11" stroke={INCORRECT_COLOR} strokeWidth={2} strokeLinecap="round" />
+      <text x={115} y={19} fill="#42554c" fontSize={12}>错误 {incorrect}</text>
+    </g>
+  )
+}
+
+function OneDimensionalPlot({ points, frame, features, colors, showCorrectness, selectedPoint, onSelectPoint }: Props) {
   const dimension = points[0]?.length ?? 1
   if (dimension !== 1 || !frame) return null
   const [xMin, xMax] = extent([...points.map((p) => p[0]), ...frame.means.map((m) => m[0])])
@@ -41,6 +59,7 @@ function OneDimensionalPlot({ points, frame, features, colors, selectedPoint, on
   const base = H - M.bottom
   const sy = (y: number) => base - (y / yMax) * (H - M.top - M.bottom - 24)
   const pathFor = (k: number | null) => grid.map((x, i) => `${i === 0 ? 'M' : 'L'}${sx(x).toFixed(2)},${sy(k === null ? totals[i] : densities[i][k]).toFixed(2)}`).join(' ')
+  const correctness = showCorrectness ? frame.correct_mask : null
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="h-full max-h-[500px] w-full" role="img" aria-label="一维高斯混合密度与样本分布">
       <rect x={M.left} y={M.top} width={W - M.left - M.right} height={H - M.top - M.bottom} fill="#fbfcf9" />
@@ -50,9 +69,13 @@ function OneDimensionalPlot({ points, frame, features, colors, selectedPoint, on
       {points.map((point, i) => {
         const label = frame.labels[i] ?? 0
         const confidence = frame.responsibilities ? Math.max(...frame.responsibilities[i]) : 0.85
-        return <g key={i} onClick={() => onSelectPoint(i)} onKeyDown={(event) => { if (event.key === 'Enter') onSelectPoint(i) }} tabIndex={i === 0 ? 0 : -1} role="button" aria-label={`样本 ${i + 1}，数值 ${formatNumber(point[0])}`} className="cursor-pointer outline-none">
-          <line x1={sx(point[0])} x2={sx(point[0])} y1={base - 9} y2={base + 4} stroke={colors[label]} strokeOpacity={0.25 + confidence * 0.65} strokeWidth={selectedPoint === i ? 4 : 2.2} />
-          <title>样本 {i + 1}：{formatNumber(point[0])}，分量 {label + 1}</title>
+        const correct = correctness?.[i]
+        const status = correct === undefined ? '' : `，分类${correct ? '正确' : '错误'}`
+        const stroke = correct === undefined ? colors[label] : correct ? CORRECT_COLOR : INCORRECT_COLOR
+        return <g key={i} onClick={() => onSelectPoint(i)} onKeyDown={(event) => { if (event.key === 'Enter') onSelectPoint(i) }} tabIndex={i === 0 ? 0 : -1} role="button" aria-label={`样本 ${i + 1}，数值 ${formatNumber(point[0])}${status}`} className="cursor-pointer outline-none" data-correctness={correct === undefined ? undefined : correct ? 'correct' : 'incorrect'}>
+          <line x1={sx(point[0])} x2={sx(point[0])} y1={base - 9} y2={base + 4} stroke={stroke} strokeOpacity={correct === false ? 1 : 0.25 + confidence * 0.65} strokeWidth={selectedPoint === i || correct === false ? 3.2 : 2.2} />
+          {correct === false && <path d="M-4 -4L4 4M-4 4L4 -4" transform={`translate(${sx(point[0])} ${base - 3})`} stroke={INCORRECT_COLOR} strokeWidth={1.8} strokeLinecap="round" />}
+          <title>样本 {i + 1}：{formatNumber(point[0])}，分量 {label + 1}{status}</title>
         </g>
       })}
       {frame.means.map((mean, k) => <g key={k}><line x1={sx(mean[0])} x2={sx(mean[0])} y1={M.top} y2={base + 5} stroke={colors[k]} strokeDasharray="4 4" strokeWidth={1.2} /><text x={sx(mean[0]) + 4} y={M.top + 13 + k * 15} fill={colors[k]} fontSize={12} fontWeight={600}>μ{k + 1}={formatNumber(mean[0], 2)}</text></g>)}
@@ -62,12 +85,13 @@ function OneDimensionalPlot({ points, frame, features, colors, selectedPoint, on
         return <g key={i}><text x={sx(value)} y={base + 28} textAnchor="middle" fill="#65736b" fontSize={12}>{formatNumber(value, 1)}</text></g>
       })}
       <text x={W / 2} y={H - 7} textAnchor="middle" fill="#42554c" fontSize={13}>{features[0]} · 混合密度 p(x)</text>
+      {correctness && <CorrectnessLegend frame={frame} />}
     </svg>
   )
 }
 
 export function ScatterPlot(props: Props) {
-  const { points, frame, features, colors, trueLabels, showEllipses, colorByTruth, selectedPoint, onSelectPoint } = props
+  const { points, frame, features, colors, trueLabels, showEllipses, colorByTruth, showCorrectness, selectedPoint, onSelectPoint } = props
   const dimension = points[0]?.length ?? 0
   const scales = useMemo(() => {
     if (dimension < 2 || !frame) return null
@@ -92,6 +116,7 @@ export function ScatterPlot(props: Props) {
   if (dimension === 1) return <OneDimensionalPlot {...props} />
   if (!scales) return null
   const { xMin, xMax, yMin, yMax, sx, sy, ux, uy } = scales
+  const correctness = showCorrectness ? frame.correct_mask : null
 
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="h-full max-h-[500px] w-full" role="img" aria-label="EM 聚类散点图与高斯等高线">
@@ -115,7 +140,7 @@ export function ScatterPlot(props: Props) {
         const lambda1 = Math.max((a + d) / 2 + root, 1e-10)
         const lambda2 = Math.max((a + d) / 2 - root, 1e-10)
         const angle = 0.5 * Math.atan2(2 * b, a - d) * 180 / Math.PI
-        return <g key={k} transform={`translate(${sx(mean[0])} ${sy(mean[1])}) rotate(${-angle})`} pointerEvents="none">
+        return <g key={k} className="gaussian-contour" style={{ transform: `translate(${sx(mean[0])}px, ${sy(mean[1])}px) rotate(${-angle}deg)` }} pointerEvents="none">
           {[2, 1].map((sigma) => <ellipse key={sigma} cx={0} cy={0} rx={Math.sqrt(lambda1) * ux * sigma} ry={Math.sqrt(lambda2) * uy * sigma} fill={colors[k]} fillOpacity={sigma === 1 ? 0.055 : 0.018} stroke={colors[k]} strokeOpacity={sigma === 1 ? 0.85 : 0.4} strokeWidth={sigma === 1 ? 1.8 : 1.2} strokeDasharray={sigma === 2 ? '5 5' : undefined} />)}
         </g>
       })}
@@ -123,11 +148,21 @@ export function ScatterPlot(props: Props) {
         const modelLabel = frame.labels[i] ?? 0
         const label = colorByTruth && trueLabels ? (trueLabels[i] ?? modelLabel) : modelLabel
         const confidence = frame.responsibilities ? Math.max(...frame.responsibilities[i]) : 0.9
-        return <circle key={i} cx={sx(point[0])} cy={sy(point[1])} r={selectedPoint === i ? 6 : 3.5} fill={colors[label] ?? '#65736b'} fillOpacity={colorByTruth ? 0.75 : 0.32 + confidence * 0.65} stroke={selectedPoint === i ? '#203c35' : '#fbfcf9'} strokeWidth={selectedPoint === i ? 2.2 : 0.65} onClick={() => onSelectPoint(i)} onKeyDown={(event) => { if (event.key === 'Enter') onSelectPoint(i) }} tabIndex={i === 0 ? 0 : -1} role="button" aria-label={`样本 ${i + 1}，分量 ${modelLabel + 1}`} className="cursor-pointer outline-none transition-[r] focus:stroke-teal">
-          <title>样本 {i + 1} · ({formatNumber(point[0])}, {formatNumber(point[1])}) · 分量 {modelLabel + 1} · 置信度 {formatNumber(confidence * 100, 1)}%</title>
+        const correct = correctness?.[i]
+        const status = correct === undefined ? '' : ` · 分类${correct ? '正确' : '错误'}`
+        const title = `样本 ${i + 1} · (${formatNumber(point[0])}, ${formatNumber(point[1])}) · 分量 ${modelLabel + 1} · 置信度 ${formatNumber(confidence * 100, 1)}%${status}`
+        if (correct === false) {
+          return <g key={i} transform={`translate(${sx(point[0])} ${sy(point[1])})`} onClick={() => onSelectPoint(i)} onKeyDown={(event) => { if (event.key === 'Enter') onSelectPoint(i) }} tabIndex={i === 0 ? 0 : -1} role="button" aria-label={`样本 ${i + 1}，分量 ${modelLabel + 1}，分类错误`} className="cursor-pointer outline-none" data-correctness="incorrect">
+            <circle r={selectedPoint === i ? 7 : 5.5} fill="#fbfcf9" fillOpacity={0.92} stroke={selectedPoint === i ? '#203c35' : INCORRECT_COLOR} strokeWidth={selectedPoint === i ? 2 : 1} />
+            <path d="M-3.8 -3.8L3.8 3.8M-3.8 3.8L3.8 -3.8" stroke={INCORRECT_COLOR} strokeWidth={2.2} strokeLinecap="round" />
+            <title>{title}</title>
+          </g>
+        }
+        return <circle key={i} cx={sx(point[0])} cy={sy(point[1])} r={selectedPoint === i ? 6 : 3.5} fill={correct ? CORRECT_COLOR : colors[label] ?? '#65736b'} fillOpacity={correct ? 0.78 : colorByTruth ? 0.75 : 0.32 + confidence * 0.65} stroke={selectedPoint === i ? '#203c35' : '#fbfcf9'} strokeWidth={selectedPoint === i ? 2.2 : 0.65} onClick={() => onSelectPoint(i)} onKeyDown={(event) => { if (event.key === 'Enter') onSelectPoint(i) }} tabIndex={i === 0 ? 0 : -1} role="button" aria-label={`样本 ${i + 1}，分量 ${modelLabel + 1}${status}`} className="cursor-pointer outline-none transition-[r] focus:stroke-teal" data-correctness={correct === undefined ? undefined : 'correct'}>
+          <title>{title}</title>
         </circle>
       })}
-      {frame.means.map((mean, k) => <g key={k} transform={`translate(${sx(mean[0])} ${sy(mean[1])})`} pointerEvents="none">
+      {frame.means.map((mean, k) => <g key={k} className="gaussian-mean" style={{ transform: `translate(${sx(mean[0])}px, ${sy(mean[1])}px)` }} pointerEvents="none">
         <circle r={8} fill="#fbfcf9" stroke={colors[k]} strokeWidth={2} />
         <path d="M-4 0H4M0-4V4" stroke={colors[k]} strokeWidth={1.8} />
         <text x={11} y={-9} fill="#203c35" fontSize={12} fontWeight={700}>C{k + 1}</text>
@@ -136,6 +171,7 @@ export function ScatterPlot(props: Props) {
       <line x1={M.left} x2={M.left} y1={M.top} y2={H - M.bottom} stroke="#7b8981" />
       <text x={W / 2} y={H - 9} textAnchor="middle" fill="#42554c" fontSize={13}>{features[0]}</text>
       <text x={16} y={H / 2} textAnchor="middle" fill="#42554c" fontSize={13} transform={`rotate(-90 16 ${H / 2})`}>{features[1]}</text>
+      {correctness && <CorrectnessLegend frame={frame} />}
     </svg>
   )
 }

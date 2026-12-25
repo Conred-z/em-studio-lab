@@ -59,14 +59,36 @@
     @apply flex min-h-10 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs text-ink-muted transition hover:bg-mist hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal/20 disabled:opacity-40;
   }
   .metric-cell {
-    @apply border-line px-4 py-3.5 odd:border-r md:border-r md:last:border-r-0;
+    @apply border-b border-line px-4 py-3.5 odd:border-r;
   }
-  .metric-cell:nth-child(-n+2) { @apply border-b md:border-b-0; }
+  .metric-cell:nth-last-child(-n+2) { @apply border-b-0; }
   .metric-cell > span { @apply block text-xs text-ink-muted; }
   .metric-cell > strong { @apply mt-1 block font-mono text-xl font-medium text-ink; }
+  @media (min-width: 768px) {
+    .metric-cell { @apply border-b-0 border-r; }
+    .metric-cell:nth-child(-n+3) { @apply border-b; }
+    .metric-cell:nth-child(3n) { @apply border-r-0; }
+  }
   .metric-cell small { @apply text-xs font-normal text-ink-muted; }
   .math-block {
-    @apply overflow-x-auto rounded-xl border border-line bg-mist px-5 py-4 text-center font-mono text-[15px] leading-7 text-teal-dark;
+    @apply overflow-x-auto rounded-xl border border-line bg-mist px-5 py-4 text-center text-[15px] leading-7 text-teal-dark;
+  }
+  .math-inline {
+    @apply inline text-ink;
+  }
+  .math-block .katex-display {
+    @apply m-0 py-0.5;
+  }
+  .math-block .katex {
+    font-size: 1.06em;
+  }
+  .math-inline .katex {
+    font-size: 1em;
+  }
+  /* MathType-style formulas: variables stay italic, all glyphs use Times New Roman. */
+  .katex,
+  .katex * {
+    font-family: "Times New Roman", "Times", serif !important;
   }
   .section-heading {
     @apply flex items-center gap-2 text-sm font-semibold text-ink;
@@ -102,6 +124,74 @@
   }
   .initialize-button-dirty { @apply bg-orange-light text-orange-dark hover:bg-orange/15; }
   .visual-card { box-shadow: 0 4px 18px rgba(46, 64, 57, 0.035); }
+}
+
+/* Quiet, state-driven motion: only transform and opacity are animated. */
+.view-settle { animation: view-settle 220ms ease-out; }
+.metric-refresh { animation: metric-refresh 260ms ease-out; }
+.converge-badge { animation: converge-in 460ms cubic-bezier(0.2, 0.75, 0.25, 1); }
+
+.em-cycle-track {
+  position: absolute;
+  top: 18px;
+  left: 17px;
+  width: 2px;
+  height: 48px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #dfe5dd;
+  pointer-events: none;
+}
+.em-cycle-track i {
+  position: absolute;
+  top: -2px;
+  left: -1px;
+  width: 4px;
+  height: 9px;
+  border-radius: 999px;
+  background: #d9795b;
+  opacity: 0;
+}
+.em-cycle.is-running .em-cycle-track i { animation: em-cycle 1.45s ease-in-out infinite; }
+
+.mini-mixture { overflow: visible; }
+.mini-mixture-curves { transform-box: fill-box; transform-origin: center bottom; }
+.mini-mixture.is-active .mini-mixture-curves { animation: mixture-breathe 2.4s ease-in-out infinite; }
+.mixture-runner { animation: mixture-run 2.8s linear infinite; }
+.spark-live { transform-box: fill-box; transform-origin: center; animation: spark-live 1.35s ease-in-out infinite; }
+.gaussian-contour, .gaussian-mean { transition: transform 380ms cubic-bezier(0.22, 0.7, 0.25, 1); }
+
+@keyframes view-settle {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes metric-refresh {
+  from { opacity: 0.45; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes converge-in {
+  0% { opacity: 0.45; transform: scale(0.94); }
+  65% { opacity: 1; transform: scale(1.035); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes em-cycle {
+  0% { opacity: 0; transform: translateY(0); }
+  18% { opacity: 1; }
+  78% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(46px); }
+}
+@keyframes mixture-breathe {
+  0%, 100% { opacity: 0.78; transform: scaleY(1); }
+  50% { opacity: 1; transform: scaleY(1.035); }
+}
+@keyframes mixture-run {
+  0% { opacity: 0; transform: translateX(0); }
+  10%, 88% { opacity: 0.9; }
+  100% { opacity: 0; transform: translateX(180px); }
+}
+@keyframes spark-live {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.6; transform: scale(1.28); }
 }
 
 .em-range {
@@ -140,7 +230,7 @@
 
 @media (min-width: 1280px) {
   .parameter-panel, .workspace-main, .inspector-panel {
-    height: calc(100dvh - 68px);
+    height: calc(100dvh - 133px);
     overflow-y: auto;
     scrollbar-width: thin;
   }

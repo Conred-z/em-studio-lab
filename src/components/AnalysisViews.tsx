@@ -7,8 +7,19 @@ import type { EMFrame, SweepItem } from '@/types'
 
 const tooltipStyle = { background: '#fbfcf9', border: '1px solid #dce3dc', borderRadius: 8, color: '#203c35', fontSize: 12 }
 
-export function ConvergenceView({ frames, colors }: { frames: EMFrame[]; colors: string[] }) {
-  const data = frames.map((frame) => ({ iteration: frame.iteration, ll: frame.log_likelihood, delta: frame.delta ?? 0, ...Object.fromEntries(frame.weights.map((weight, i) => [`C${i + 1}`, weight])) }))
+export function ConvergenceView({ frames, colors, frame }: { frames: EMFrame[]; colors: string[]; frame: EMFrame | null }) {
+  const hasTruth = frames.some((item) => item.correct_mask !== null)
+  const data = frames.map((item) => {
+    const correct = item.correct_mask?.reduce((total, value) => total + (value ? 1 : 0), 0) ?? null
+    return {
+      iteration: item.iteration,
+      ll: item.log_likelihood,
+      confidence: item.mean_confidence,
+      accuracy: correct !== null && item.correct_mask?.length ? correct / item.correct_mask.length : null,
+      ...Object.fromEntries(item.weights.map((weight, i) => [`C${i + 1}`, weight])),
+    }
+  })
+  const current = frame ?? frames.at(-1) ?? null
   return (
     <div className="grid gap-5 p-5 lg:grid-cols-2">
       <div className="min-w-0">
@@ -17,10 +28,19 @@ export function ConvergenceView({ frames, colors }: { frames: EMFrame[]; colors:
       </div>
       <div className="min-w-0">
         <div className="mb-2"><h3 className="text-sm font-semibold text-ink">混合权重 πₖ 的轨迹</h3><p className="mt-1 text-xs text-ink-muted">堆积面积始终为 1，可观察分量扩张、收缩或退化。</p></div>
-        <div className="h-64"><ResponsiveContainer width="100%" height="100%"><AreaChart data={data} margin={{ top: 12, right: 12, left: 2, bottom: 2 }}><CartesianGrid stroke="#e2e7df" strokeDasharray="3 5" /><XAxis dataKey="iteration" tick={{ fontSize: 11, fill: '#65736b' }} /><YAxis domain={[0, 1]} tick={{ fontSize: 11, fill: '#65736b' }} /><Tooltip contentStyle={tooltipStyle} formatter={(value) => formatNumber(Number(value), 3)} />{Object.keys(colors).map((_, k) => <Area key={k} isAnimationActive={false} type="monotone" dataKey={`C${k + 1}`} stackId="1" stroke={colors[k]} fill={colors[k]} fillOpacity={0.65} />)}</AreaChart></ResponsiveContainer></div>
+        <div className="h-64"><ResponsiveContainer width="100%" height="100%"><AreaChart data={data} margin={{ top: 12, right: 12, left: 2, bottom: 2 }}><CartesianGrid stroke="#e2e7df" strokeDasharray="3 5" /><XAxis dataKey="iteration" tick={{ fontSize: 11, fill: '#65736b' }} /><YAxis domain={[0, 1]} tick={{ fontSize: 11, fill: '#65736b' }} /><Tooltip contentStyle={tooltipStyle} formatter={(value) => formatNumber(Number(value), 3)} />{colors.map((color, k) => <Area key={k} isAnimationActive={false} type="monotone" dataKey={`C${k + 1}`} stackId="1" stroke={color} fill={color} fillOpacity={0.65} />)}</AreaChart></ResponsiveContainer></div>
       </div>
+      <div className={`min-w-0 ${hasTruth ? '' : 'lg:col-span-2'}`}>
+        <div className="mb-2"><h3 className="text-sm font-semibold text-ink">平均最大责任度</h3><p className="mt-1 text-xs text-ink-muted">越接近 1，样本的硬归属越明确；它与似然回答的是不同问题。</p></div>
+        <div className="h-56"><ResponsiveContainer width="100%" height="100%"><LineChart data={data} margin={{ top: 12, right: 12, left: 2, bottom: 2 }}><CartesianGrid stroke="#e2e7df" strokeDasharray="3 5" /><XAxis dataKey="iteration" tick={{ fontSize: 11, fill: '#65736b' }} /><YAxis domain={['auto', 1]} tick={{ fontSize: 11, fill: '#65736b' }} tickFormatter={(v) => Number(v).toFixed(2)} width={48} /><Tooltip contentStyle={tooltipStyle} formatter={(value) => [formatNumber(Number(value), 4), '平均 max γ']} /><Line isAnimationActive={false} type="monotone" dataKey="confidence" stroke="#5271c4" strokeWidth={2.2} dot={{ r: 2.5, fill: '#5271c4' }} connectNulls /></LineChart></ResponsiveContainer></div>
+      </div>
+      {hasTruth && <div className="min-w-0">
+        <div className="mb-2"><h3 className="text-sm font-semibold text-ink">分类准确率轨迹</h3><p className="mt-1 text-xs text-ink-muted">仅用于事后评估；标签对齐方式与散点图的正误标记完全相同。</p></div>
+        <div className="h-56"><ResponsiveContainer width="100%" height="100%"><LineChart data={data} margin={{ top: 12, right: 12, left: 2, bottom: 2 }}><CartesianGrid stroke="#e2e7df" strokeDasharray="3 5" /><XAxis dataKey="iteration" tick={{ fontSize: 11, fill: '#65736b' }} /><YAxis domain={[0, 1]} tick={{ fontSize: 11, fill: '#65736b' }} tickFormatter={(v) => `${Math.round(Number(v) * 100)}%`} width={48} /><Tooltip contentStyle={tooltipStyle} formatter={(value) => [`${formatNumber(Number(value) * 100, 1)}%`, '分类准确率']} /><Line isAnimationActive={false} type="monotone" dataKey="accuracy" stroke="#d95f36" strokeWidth={2.2} dot={{ r: 2.5, fill: '#d95f36' }} connectNulls /></LineChart></ResponsiveContainer></div>
+      </div>}
       <div className="rounded-lg bg-mist px-4 py-3 text-sm leading-6 text-ink-soft lg:col-span-2">
-        当前似然增量 <strong className="font-mono text-ink">{formatNumber(frames.at(-1)?.delta, 6)}</strong>。若收敛很慢，可尝试 K-means++、增加随机重启或调整协方差结构；不要仅靠放大最大迭代次数掩盖奇异协方差问题。
+        <strong className="text-ink">第 {current?.iteration ?? 0} 次迭代</strong><span className="mx-2 text-line">·</span>似然增量 <strong className="font-mono text-ink">{formatNumber(current?.delta, 6)}</strong><span className="mx-2 text-line">·</span>平均最大责任度 <strong className="font-mono text-ink">{formatNumber(current?.mean_confidence, 3)}</strong>
+        <p className="mt-1 text-xs leading-5 text-ink-muted">若收敛很慢，可尝试 K-means++、增加随机重启或调整协方差结构；不要仅靠放大最大迭代次数掩盖奇异协方差问题。</p>
       </div>
     </div>
   )
@@ -31,7 +51,7 @@ export function ResponsibilityView({ frame, points, colors, onSelectPoint }: { f
     if (!frame.responsibilities) return []
     return frame.responsibilities.map((resp, index) => ({ index, resp, uncertainty: 1 - Math.max(...resp) })).sort((a, b) => b.uncertainty - a.uncertainty).slice(0, 18)
   }, [frame])
-  if (!frame.responsibilities) return <div className="flex min-h-72 flex-col items-center justify-center p-8 text-center"><p className="font-medium text-ink">当前为历史轨迹帧</p><p className="mt-2 max-w-md text-sm leading-6 text-ink-muted">拖动时间轴到最终迭代，查看完整的样本责任度；散点着色仍使用该帧真实标签。</p></div>
+  if (!frame.responsibilities) return <div className="flex min-h-72 flex-col items-center justify-center p-8 text-center"><p className="font-medium text-ink">当前为历史轨迹帧</p><p className="mt-2 max-w-md text-sm leading-6 text-ink-muted">拖动时间轴到最新迭代，查看完整的样本责任度；散点着色仍使用该帧的预测标签。</p></div>
   return (
     <div className="p-5">
       <div className="mb-4 flex flex-wrap items-end justify-between gap-2"><div><h3 className="text-sm font-semibold text-ink">最不确定的 18 个样本</h3><p className="mt-1 text-xs text-ink-muted">按 1 − max(γₖ) 排序；点击一行可在散点图中定位。</p></div><span className="font-mono text-xs text-ink-muted">Σ γ(zₙₖ | xₙ) = 1</span></div>

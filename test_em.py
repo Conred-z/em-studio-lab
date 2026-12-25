@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from server import DATASETS, EMRunner, app, generate_dataset, validate_config
+from server import APIError, EMRunner, app, classification_metrics, generate_dataset, validate_config
 
 
 class EMNumericalTests(unittest.TestCase):
@@ -14,13 +14,13 @@ class EMNumericalTests(unittest.TestCase):
             rng.normal([-2.0, -1.0], 0.45, (70, 2)),
             rng.normal([2.0, 1.0], 0.55, (70, 2)),
         ])
+        self.transform = {"offset": np.zeros(2), "scale": np.ones(2), "method": "none"}
 
     def test_all_covariance_types_monotonic(self):
         for kind in ("full", "tied", "diag", "spherical"):
             with self.subTest(kind=kind):
-                config = validate_config({"k": 2, "covariance_type": kind, "seed": 7}, 2)
-                transform = {"offset": np.zeros(2), "scale": np.ones(2), "method": "none"}
-                runner = EMRunner(self.raw, self.raw, ["x", "y"], transform, config)
+                config = validate_config({"k": 2, "covariance_type": kind, "seed": 7, "reg_covar": 1e-6}, 2)
+                runner = EMRunner(self.raw, self.raw, ["x", "y"], self.transform, config)
                 values = [runner.ll]
                 for _ in range(20):
                     runner.step()
@@ -29,10 +29,72 @@ class EMNumericalTests(unittest.TestCase):
                 self.assertAlmostEqual(sum(runner.weights), 1.0, places=8)
                 self.assertTrue(np.all(runner.resp.sum(axis=1) - 1 < 1e-8))
 
+    def test_single_component_matches_closed_form(self):
+        config = validate_config({"k": 1, "init_method": "random", "reg_covar": 1e-10}, 2)
+        runner = EMRunner(self.raw, self.raw, ["x", "y"], self.transform, config)
+        runner.step()
+        expected_cov = np.cov(self.raw.T, bias=True) + np.eye(2) * 1e-10
+        np.testing.assert_allclose(runner.means[0], self.raw.mean(axis=0), atol=1e-12)
+        np.testing.assert_allclose(runner.covs[0], expected_cov, atol=1e-12)
+        np.testing.assert_allclose(runner.weights, [1.0])
+
+    def test_random_and_manual_init_use_exact_regularization(self):
+        for method in ("random", "manual"):
+            with self.subTest(method=method):
+                config = validate_config({
+                    "k": 2, "init_method": method, "reg_covar": 1e-10,
+                    "initial_means": self.raw[:2].tolist() if method == "manual" else None,
+                }, 2)
+                runner = EMRunner(self.raw, self.raw, ["x", "y"], self.transform, config)
+                expected = np.cov(self.raw.T) + np.eye(2) * 1e-10
+                np.testing.assert_allclose(runner.covs, np.repeat(expected[None, :, :], 2, axis=0), atol=1e-12)
+
+    def test_same_seed_reproduces_trajectory(self):
+        config = validate_config({"k": 3, "init_method": "random_resp", "seed": 123}, 2)
+        first = EMRunner(self.raw, self.raw, ["x", "y"], self.transform, config)
+        second = EMRunner(self.raw, self.raw, ["x", "y"], self.transform, config)
+        first.step()
+        second.step()
+        self.assertEqual(first.frame()["log_likelihood"], second.frame()["log_likelihood"])
+        np.testing.assert_array_equal(first.resp, second.resp)
+        np.testing.assert_array_equal(first.means, second.means)
+
+    def test_invalid_configuration_is_rejected(self):
+        with self.assertRaises(APIError):
+            validate_config({"criterion": "unknown"}, 2)
+        with self.assertRaises(APIError):
+            validate_config({"empty_action": "unknown"}, 2)
+        with self.assertRaises(APIError):
+            validate_config({"seed": -1}, 2)
+
+    def test_classification_uses_optimal_label_alignment(self):
+        predicted = np.array([0, 0, 1, 1, 2])
+        truth = np.array([1, 1, 0, 0, 1])
+        result = classification_metrics(predicted, truth)
+        # Three clusters cannot all map injectively to two classes; the optimum is 4 / 5.
+        self.assertEqual(result["correct_count"], 4)
+        self.assertEqual(result["incorrect_count"], 1)
+        self.assertEqual(result["accuracy"], 0.8)
+        fewer_clusters = classification_metrics(np.zeros(len(truth), dtype=int), truth)
+        self.assertEqual(fewer_clusters["correct_count"], 3)
+        self.assertEqual(fewer_clusters["incorrect_count"], 2)
+        unlabelled = classification_metrics(predicted, None)
+        self.assertIsNone(unlabelled["correct_count"])
+        self.assertIsNone(unlabelled["incorrect_count"])
+        self.assertIsNone(unlabelled["accuracy"])
+
+    def test_runtime_counts_compute_not_waiting(self):
+        config = validate_config({"k": 2, "seed": 7}, 2)
+        runner = EMRunner(self.raw, self.raw, ["x", "y"], self.transform, config)
+        initial = runner.compute_ms
+        self.assertGreater(initial, 0)
+        self.assertEqual(runner.metrics()["runtime_ms"], round(initial, 1))
+        runner.step()
+        self.assertGreater(runner.compute_ms, initial)
+
     def test_empty_component_is_reinitialized_with_nonzero_weight(self):
         config = validate_config({"k": 3, "empty_action": "reinit"}, 2)
-        transform = {"offset": np.zeros(2), "scale": np.ones(2), "method": "none"}
-        runner = EMRunner(self.raw, self.raw, ["x", "y"], transform, config)
+        runner = EMRunner(self.raw, self.raw, ["x", "y"], self.transform, config)
         responsibilities = np.zeros((len(self.raw), 3))
         responsibilities[:, 0] = 1.0
         weights, _, _ = runner._m_step(responsibilities)
@@ -64,9 +126,42 @@ class APITests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         body = response.get_json()
         self.assertEqual(body["frame"]["iteration"], 0)
+        self.assertEqual(body["selected_restart"], 1)
+        self.assertEqual(body["selected_seed"], 42)
+        metrics = body["metrics"]
+        self.assertEqual(metrics["correct_count"] + metrics["incorrect_count"], 120)
+        self.assertGreaterEqual(metrics["accuracy"], 0)
+        self.assertLessEqual(metrics["accuracy"], 1)
+        self.assertGreaterEqual(metrics["runtime_ms"], 0)
+        initial_mask = body["frame"]["correct_mask"]
+        self.assertEqual(len(initial_mask), 120)
+        self.assertEqual(sum(initial_mask), metrics["correct_count"])
+        self.assertGreaterEqual(body["frame"]["mean_confidence"], 1 / 3)
+        self.assertLessEqual(body["frame"]["mean_confidence"], 1)
+        self.assertGreaterEqual(body["frame"]["mean_entropy"], 0)
         stepped = self.client.post("/api/em/step", json={"session_id": body["session_id"]})
         self.assertEqual(stepped.status_code, 200)
-        self.assertEqual(stepped.get_json()["frame"]["iteration"], 1)
+        stepped_body = stepped.get_json()
+        self.assertEqual(stepped_body["frame"]["iteration"], 1)
+        stepped_mask = stepped_body["frame"]["correct_mask"]
+        self.assertEqual(len(stepped_mask), 120)
+        self.assertEqual(sum(stepped_mask), stepped_body["metrics"]["correct_count"])
+
+    def test_verified_default_configuration(self):
+        dataset = generate_dataset({"preset": "three_blobs", "samples": 360, "seed": 42, "separation": 1, "noise": 1})
+        response = self.client.post("/api/em/run", json={
+            "dataset_id": dataset["id"], "features": ["X₁", "X₂"], "preprocess": "none", "config": {},
+        })
+        self.assertEqual(response.status_code, 200)
+        body = response.get_json()
+        self.assertEqual(body["metrics"]["correct_count"], 360)
+        self.assertEqual(body["metrics"]["incorrect_count"], 0)
+        self.assertEqual(body["metrics"]["accuracy"], 1.0)
+        self.assertEqual(body["frame"]["iteration"], 1)
+        self.assertEqual(body["config"]["tol"], 1e-3)
+        self.assertEqual(body["config"]["reg_covar"], 1e-2)
+        self.assertEqual(body["config"]["n_init"], 1)
+        self.assertEqual(body["config"]["init_iter"], 5)
 
     def test_run_and_sweep(self):
         response = self.client.post("/api/em/run", json=self.payload())
@@ -74,16 +169,40 @@ class APITests(unittest.TestCase):
         body = response.get_json()
         self.assertTrue(body["frame"]["converged"])
         self.assertIn("bic", body["metrics"])
+        self.assertTrue(1 <= body["selected_restart"] <= body["restarts"])
+        self.assertEqual(body["selected_seed"], body["config"]["seed"] + (body["selected_restart"] - 1) * 997)
+        for historical_frame in body["frames"]:
+            self.assertEqual(len(historical_frame["correct_mask"]), 120)
+            self.assertGreaterEqual(historical_frame["mean_confidence"], 1 / 3)
+        self.assertEqual(sum(body["frame"]["correct_mask"]), body["metrics"]["correct_count"])
         sweep = self.client.post("/api/em/sweep", json={**self.payload(), "max_k": 3})
         self.assertEqual(sweep.status_code, 200)
         self.assertEqual(len(sweep.get_json()["results"]), 3)
+
+    def test_duplicate_features_and_invalid_generator_options_are_rejected(self):
+        duplicate = self.client.post("/api/em/init", json={**self.payload(), "features": ["X₁", "X₁"]})
+        self.assertEqual(duplicate.status_code, 400)
+        invalid_noise = self.client.post("/api/dataset/generate", json={"noise": 0})
+        self.assertEqual(invalid_noise.status_code, 400)
+        invalid_separation = self.client.post("/api/dataset/generate", json={"separation": float("nan")})
+        self.assertEqual(invalid_separation.status_code, 400)
 
     def test_csv_upload_autodetect(self):
         content = "name,a,b,note\n" + "\n".join(f"p{i},{i},{i % 4},ok" for i in range(20))
         response = self.client.post("/api/dataset/upload", data={"file": (io.BytesIO(content.encode()), "demo.csv")}, content_type="multipart/form-data")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.get_json()["columns"], ["a", "b"])
-        self.assertEqual(response.get_json()["rows"], 20)
+        uploaded = response.get_json()
+        self.assertEqual(uploaded["columns"], ["a", "b"])
+        self.assertEqual(uploaded["rows"], 20)
+        initialized = self.client.post("/api/em/init", json={
+            "dataset_id": uploaded["id"], "features": ["a", "b"], "preprocess": "none", "config": {"k": 2},
+        })
+        initialized_body = initialized.get_json()
+        metrics = initialized_body["metrics"]
+        self.assertIsNone(metrics["correct_count"])
+        self.assertIsNone(metrics["incorrect_count"])
+        self.assertIsNone(metrics["accuracy"])
+        self.assertIsNone(initialized_body["frame"]["correct_mask"])
 
 
 if __name__ == "__main__":
