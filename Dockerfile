@@ -8,6 +8,7 @@ RUN npm ci --no-audit --no-fund
 COPY index.html vite.config.ts tsconfig.json tsconfig.app.json tsconfig.node.json ./
 COPY postcss.config.js tailwind.config.js components.json eslint.config.js ./
 COPY src ./src
+COPY public ./public
 RUN npm run build
 
 # Run Flask and the built interface from one small Python image.
