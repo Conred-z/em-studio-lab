@@ -147,6 +147,57 @@ class APITests(unittest.TestCase):
         self.assertEqual(len(stepped_mask), 120)
         self.assertEqual(sum(stepped_mask), stepped_body["metrics"]["correct_count"])
 
+    def test_visible_demo_configuration(self):
+        generated = self.client.post("/api/dataset/generate", json={
+            "preset": "three_blobs", "samples": 360, "seed": 42, "separation": 1, "noise": 1,
+        })
+        self.assertEqual(generated.status_code, 200)
+        dataset = generated.get_json()
+        config = {
+            "k": 3, "covariance_type": "full", "init_method": "random_resp", "max_iter": 100,
+            "tol": 1e-3, "reg_covar": 1e-2, "seed": 11, "n_init": 1, "init_iter": 5,
+            "criterion": "absolute", "empty_action": "reinit", "initial_means": None,
+        }
+        initialized = self.client.post("/api/em/init", json={
+            "dataset_id": dataset["id"], "features": ["X₁", "X₂"], "preprocess": "none", "config": config,
+        })
+        self.assertEqual(initialized.status_code, 200)
+        body = initialized.get_json()
+        frames = [body["frame"]]
+        final_metrics = body["metrics"]
+        for _ in range(100):
+            if frames[-1]["converged"]:
+                break
+            stepped = self.client.post("/api/em/step", json={"session_id": body["session_id"]})
+            self.assertEqual(stepped.status_code, 200)
+            stepped_body = stepped.get_json()
+            frames.append(stepped_body["frame"])
+            final_metrics = stepped_body["metrics"]
+
+        self.assertTrue(frames[-1]["converged"])
+        self.assertEqual(frames[-1]["stop_reason"], "达到收敛阈值")
+        self.assertEqual(frames[-1]["iteration"], 27)
+        self.assertEqual(len(frames), 28)
+        self.assertEqual(final_metrics["correct_count"], 360)
+        self.assertEqual(final_metrics["incorrect_count"], 0)
+        self.assertEqual(final_metrics["accuracy"], 1.0)
+
+        mean_path = np.asarray([frame["means"] for frame in frames])
+        mean_moves = np.linalg.norm(np.diff(mean_path, axis=0).reshape(len(frames) - 1, -1), axis=1)
+        self.assertGreater(mean_moves[0], 0.1)
+        self.assertGreater(mean_moves.max(), 0.5)
+        self.assertGreater(mean_moves.sum(), 5.0)
+        likelihoods = np.asarray([frame["log_likelihood"] for frame in frames])
+        self.assertTrue(np.all(np.diff(likelihoods) >= -1e-10))
+        self.assertGreater(likelihoods[-1] - likelihoods[0], 0.9)
+        self.assertGreater(frames[-1]["mean_confidence"] - frames[0]["mean_confidence"], 0.6)
+        responsibility_change = np.abs(
+            np.asarray(frames[-1]["responsibilities"]) - np.asarray(frames[0]["responsibilities"])
+        ).mean()
+        self.assertGreater(responsibility_change, 0.25)
+        label_changes = np.sum(np.asarray(frames[-1]["labels"]) != np.asarray(frames[0]["labels"]))
+        self.assertGreater(label_changes, 100)
+
     def test_verified_default_configuration(self):
         dataset = generate_dataset({"preset": "three_blobs", "samples": 360, "seed": 42, "separation": 1, "noise": 1})
         response = self.client.post("/api/em/run", json={

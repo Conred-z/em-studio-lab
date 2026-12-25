@@ -18,8 +18,15 @@ import { AlgorithmSwitcher } from '@/components/AlgorithmSwitcher'
 import { ExternalPlatformView } from '@/components/ExternalPlatformView'
 import { ClassicLabView } from '@/components/ClassicLabView'
 
-// Best accuracy / iteration trade-off from benchmark_default.py on the fixed default dataset.
-const DEFAULT_CONFIG: EMConfig = {
+// Cold start deliberately favors a visible learning trajectory over the fewest iterations.
+const DEMO_CONFIG: EMConfig = {
+  k: 3, covariance_type: 'full', init_method: 'random_resp', max_iter: 100,
+  tol: 1e-3, reg_covar: 1e-2, seed: 11, n_init: 1, init_iter: 5,
+  criterion: 'absolute', empty_action: 'reinit', initial_means: null,
+}
+
+// Best accuracy / iteration trade-off from benchmark_default.py on the fixed three-blob benchmark.
+const BEST_CONFIG: EMConfig = {
   k: 3, covariance_type: 'full', init_method: 'kmeans', max_iter: 100,
   tol: 1e-3, reg_covar: 1e-2, seed: 42, n_init: 1, init_iter: 5,
   criterion: 'absolute', empty_action: 'reinit', initial_means: null,
@@ -41,7 +48,7 @@ export default function App() {
   const [algorithm, setAlgorithm] = useState<AlgorithmId>('em')
   const [presets, setPresets] = useState<Preset[]>([])
   const [dataset, setDataset] = useState<Dataset | null>(null)
-  const [config, setConfig] = useState<EMConfig>(DEFAULT_CONFIG)
+  const [config, setConfig] = useState<EMConfig>(DEMO_CONFIG)
   const [features, setFeatures] = useState<string[]>([])
   const [modelFeatures, setModelFeatures] = useState<string[]>([])
   const [preprocess, setPreprocess] = useState('none')
@@ -58,7 +65,7 @@ export default function App() {
   const [metrics, setMetrics] = useState<Metrics | null>(null)
   const [colors, setColors] = useState(DEFAULT_COLORS)
   const [restarts, setRestarts] = useState(1)
-  const [selectedSeed, setSelectedSeed] = useState(DEFAULT_CONFIG.seed)
+  const [selectedSeed, setSelectedSeed] = useState(DEMO_CONFIG.seed)
   const [selectedRestart, setSelectedRestart] = useState(1)
   const [vizTab, setVizTab] = useState<VizTab>('cluster')
   const [showEllipses, setShowEllipses] = useState(true)
@@ -123,7 +130,7 @@ export default function App() {
     } finally { setBusy(null) }
   }
 
-  const loadDataset = (nextDataset: Dataset, override?: Partial<EMConfig>, quiet = false) => {
+  const loadDataset = (nextDataset: Dataset, override?: Partial<EMConfig>, quiet = false, targetPreprocess = preprocess) => {
     const nextFeatures = nextDataset.columns.slice(0, Math.min(2, nextDataset.columns.length))
     const naturalK = nextDataset.true_labels ? Math.max(...nextDataset.true_labels) + 1 : config.k
     const nextConfig = { ...config, k: naturalK, init_method: config.init_method === 'manual' ? 'kmeans' as const : config.init_method, initial_means: null, ...override }
@@ -132,7 +139,21 @@ export default function App() {
     setConfig(nextConfig)
     setColorByTruth(false)
     setShowCorrectness(false)
-    void initializeFor(nextDataset, nextFeatures, preprocess, nextConfig, quiet)
+    void initializeFor(nextDataset, nextFeatures, targetPreprocess, nextConfig, quiet)
+  }
+
+  const applyBestConfiguration = async () => {
+    setBusy('data')
+    setPlaying(false)
+    try {
+      const generated = await api.generate({ preset: 'three_blobs', samples: 360, seed: 42, separation: 1, noise: 1 })
+      setPreprocess('none')
+      setVizTab('cluster')
+      loadDataset(generated, BEST_CONFIG, false, 'none')
+    } catch (reason) {
+      toast.error(reason instanceof Error ? reason.message : '最佳参数载入失败')
+      setBusy(null)
+    }
   }
 
   useEffect(() => {
@@ -346,7 +367,7 @@ export default function App() {
       )}
 
       {algorithm === 'em' && page === 'experiment' && <div className="grid grid-cols-1 xl:grid-cols-[292px_minmax(0,1fr)_310px] 2xl:grid-cols-[308px_minmax(0,1fr)_330px]">
-        <ParameterPanel dataset={dataset} config={config} features={features} preprocess={preprocess} dirty={dirty} busy={busy !== null} onOpenData={() => setDataOpen(true)} onConfigChange={updateConfig} onFeaturesChange={updateFeatures} onPreprocessChange={updatePreprocess} onInitialize={() => dataset && void initializeFor(dataset, features, preprocess, config)} onSweep={() => { void startSweep() }} />
+        <ParameterPanel dataset={dataset} config={config} features={features} preprocess={preprocess} dirty={dirty} busy={busy !== null} onOpenData={() => setDataOpen(true)} onConfigChange={updateConfig} onFeaturesChange={updateFeatures} onPreprocessChange={updatePreprocess} onInitialize={() => dataset && void initializeFor(dataset, features, preprocess, config)} onSweep={() => { void startSweep() }} onApplyBest={() => { void applyBestConfiguration() }} />
 
         <main className="workspace-main min-w-0 p-4 md:p-6">
           <div className="flex items-center justify-between gap-5">

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronRight, Database, Dices, FileUp, FlaskConical, ScanSearch, SlidersHorizontal } from 'lucide-react'
+import { ChevronRight, Database, Dices, FileUp, FlaskConical, Lightbulb, ScanSearch, SlidersHorizontal } from 'lucide-react'
 import type { Dataset, EMConfig, InitMethod } from '@/types'
 import { AdvancedSection, Field, LogSlider, RangeField, SectionTitle, inputClass } from './Controls'
 
@@ -16,9 +16,10 @@ interface Props {
   onPreprocessChange: (method: string) => void
   onInitialize: () => void
   onSweep: () => void
+  onApplyBest: () => void
 }
 
-export function ParameterPanel({ dataset, config, features, preprocess, dirty, busy, onOpenData, onConfigChange, onFeaturesChange, onPreprocessChange, onInitialize, onSweep }: Props) {
+export function ParameterPanel({ dataset, config, features, preprocess, dirty, busy, onOpenData, onConfigChange, onFeaturesChange, onPreprocessChange, onInitialize, onSweep, onApplyBest }: Props) {
   const [advanced, setAdvanced] = useState(false)
   const update = (patch: Partial<EMConfig>) => {
     const next = { ...config, ...patch }
@@ -82,6 +83,15 @@ export function ParameterPanel({ dataset, config, features, preprocess, dirty, b
               <LogSlider label="协方差正则化 λ" value={config.reg_covar} onChange={(reg_covar) => update({ reg_covar })} min={-10} max={-1} />
             </div>
           </section>
+
+          <div className="flex items-start gap-2.5 rounded-lg bg-mist/60 px-3 py-2.5 text-xs leading-5 text-ink-muted">
+            <Lightbulb size={15} className="mt-0.5 shrink-0 text-teal" aria-hidden="true" />
+            <div className="min-w-0">
+              <p>小提示：随机责任度更容易看清迭代；若更在意基准分类效果，可以试试最佳参数。</p>
+              <p className="mt-1 text-[11px] leading-4 text-ink-soft">三簇椭圆 · K = 3 · 完整协方差 · K-means++ · 种子 42</p>
+              <button type="button" onClick={onApplyBest} disabled={!dataset || busy} title="同时恢复三簇椭圆基准数据（360 条、数据种子 42）、原始尺度和完整最佳参数" className="-ml-2 mt-0.5 inline-flex min-h-11 cursor-pointer items-center gap-0.5 rounded-md px-2 font-medium text-teal-dark transition hover:bg-teal-light hover:text-teal-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal/30 disabled:cursor-not-allowed disabled:opacity-40">一键应用最佳参数<ChevronRight size={13} /></button>
+            </div>
+          </div>
 
           <AdvancedSection title="高级与可复现性" open={advanced} onToggle={() => setAdvanced(!advanced)}>
             <div className="grid grid-cols-2 gap-3">
