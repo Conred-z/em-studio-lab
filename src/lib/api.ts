@@ -18,9 +18,10 @@ export const api = {
   presets: () => request<Preset[]>('/api/presets'),
   generate: (config: { preset: string; samples: number; seed: number; separation: number; noise: number }) =>
     request<Dataset>('/api/dataset/generate', json(config)),
-  upload: async (file: File) => {
+  upload: async (file: File, labelColumn?: string) => {
     const form = new FormData()
     form.append('file', file)
+    if (labelColumn !== undefined) form.append('label_column', labelColumn)
     return request<Dataset>('/api/dataset/upload', { method: 'POST', body: form })
   },
   init: (datasetId: string, features: string[], preprocess: string, config: EMConfig) =>

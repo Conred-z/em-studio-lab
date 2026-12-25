@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Database, FileUp, LoaderCircle, Sparkles } from 'lucide-react'
+import { CheckCircle2, Database, FileUp, LoaderCircle, Sparkles } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
 import type { Dataset, Preset } from '@/types'
@@ -22,6 +22,9 @@ export function DataDialog({ open, onOpenChange, presets, onLoad }: Props) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [fileName, setFileName] = useState('')
+  const [uploadFile, setUploadFile] = useState<File | null>(null)
+  const [preview, setPreview] = useState<Dataset | null>(null)
+  const [labelChoice, setLabelChoice] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
 
   const load = async (loader: () => Promise<Dataset>) => {
@@ -37,10 +40,41 @@ export function DataDialog({ open, onOpenChange, presets, onLoad }: Props) {
     }
   }
 
+  const parseUpload = async (file: File, labelColumn?: string) => {
+    setBusy(true)
+    setError('')
+    try {
+      const parsed = await api.upload(file, labelColumn)
+      setPreview(parsed)
+      setLabelChoice(parsed.label_column ?? '')
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '数据载入失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const upload = (file?: File) => {
     if (!file) return
     setFileName(file.name)
-    void load(() => api.upload(file))
+    setUploadFile(file)
+    setPreview(null)
+    void parseUpload(file)
+  }
+
+  const loadLabeledIris = async () => {
+    setError('')
+    try {
+      const response = await fetch(`${import.meta.env.BASE_URL}examples/iris-labeled.csv`)
+      if (!response.ok) throw new Error('带标签 Iris 示例读取失败')
+      const file = new File([await response.blob()], 'iris-labeled.csv', { type: 'text/csv' })
+      setFileName(file.name)
+      setUploadFile(file)
+      setPreview(null)
+      await parseUpload(file)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '示例数据载入失败')
+    }
   }
 
   return (
@@ -48,7 +82,7 @@ export function DataDialog({ open, onOpenChange, presets, onLoad }: Props) {
       <DialogContent className="max-h-[90dvh] overflow-y-auto border-line bg-paper p-0 sm:max-w-2xl" aria-describedby="data-dialog-description">
         <DialogHeader className="border-b border-line px-6 pb-5 pt-6">
           <DialogTitle className="flex items-center gap-2 text-xl text-ink"><Database size={21} className="text-teal" />选择实验数据</DialogTitle>
-          <DialogDescription id="data-dialog-description" className="text-ink-muted">生成可控样本，或上传 CSV 并自动识别数值字段。</DialogDescription>
+          <DialogDescription id="data-dialog-description" className="text-ink-muted">生成可控样本，或上传 CSV 后选择数值特征与真实标签。</DialogDescription>
         </DialogHeader>
         <div className="px-6">
           <div className="grid grid-cols-2 rounded-lg bg-mist p-1" role="tablist" aria-label="数据来源">
@@ -79,14 +113,33 @@ export function DataDialog({ open, onOpenChange, presets, onLoad }: Props) {
         ) : (
           <div className="space-y-5 px-6 pb-6">
             <input ref={fileRef} className="sr-only" type="file" accept=".csv,text/csv" onChange={(event) => upload(event.target.files?.[0])} />
-            <button type="button" disabled={busy} onClick={() => fileRef.current?.click()} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); upload(event.dataTransfer.files[0]) }} className="flex min-h-52 w-full cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-teal bg-teal-light/45 px-6 text-center transition hover:bg-teal-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal disabled:opacity-60">
-              {busy ? <LoaderCircle size={30} className="mb-3 animate-spin text-teal" /> : <FileUp size={30} className="mb-3 text-teal" />}
-              <span className="text-base font-semibold text-ink">{busy ? '正在解析并识别字段…' : '点击选择或拖入 CSV 文件'}</span>
-              <span className="mt-2 max-w-md text-sm leading-6 text-ink-muted">首行须为字段名；自动筛选数值列，剔除含缺失值的记录。支持 UTF-8 / GB18030，最大 6 MB。</span>
+            <button type="button" disabled={busy} onClick={() => fileRef.current?.click()} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); upload(event.dataTransfer.files[0]) }} className={`flex ${preview ? 'min-h-32' : 'min-h-52'} w-full cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-teal bg-teal-light/45 px-6 text-center transition hover:bg-teal-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal disabled:opacity-60`}>
+              {busy ? <LoaderCircle size={28} className="mb-3 animate-spin text-teal" /> : <FileUp size={26} className="mb-3 text-teal" />}
+              <span className="text-base font-semibold text-ink">{busy ? '正在解析并识别字段…' : preview ? '更换 CSV 文件' : '点击选择或拖入 CSV 文件'}</span>
+              <span className="mt-2 max-w-md text-sm leading-6 text-ink-muted">首行须为字段名；自动识别常见标签名，也可稍后手动选择。支持 UTF-8 / GB18030，最大 6 MB。</span>
               {fileName && <span className="mt-3 rounded bg-paper px-3 py-1 font-mono text-xs text-teal-dark">{fileName}</span>}
             </button>
+            <button type="button" disabled={busy} onClick={() => { void loadLabeledIris() }} className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-line bg-paper px-3 text-sm text-teal-dark transition hover:bg-teal-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal/25 disabled:opacity-50"><Database size={16} />没有真实标签？载入带标签的 Iris 示例</button>
+
+            {preview && <section className="space-y-4 rounded-lg border border-line bg-mist/35 p-4" aria-label="上传数据预览">
+              <div className="flex items-start gap-2.5"><CheckCircle2 size={18} className="mt-0.5 shrink-0 text-teal" /><div><h3 className="text-sm font-semibold text-ink">解析完成：{preview.rows} 条记录，{preview.columns.length} 个数值特征</h3><p className="mt-1 text-xs leading-5 text-ink-muted">先确认标签，再进入实验。标签只用于事后评估，不参与 EM 参数估计。</p></div></div>
+              <Field label="真实标签列（可选）">
+                <select aria-label="选择真实标签列" className={inputClass} value={labelChoice} disabled={busy} onChange={(event) => { if (uploadFile) void parseUpload(uploadFile, event.target.value) }}>
+                  <option value="">无真实标签，仅进行聚类</option>
+                  {preview.label_columns.map((column) => <option key={column} value={column}>{column}</option>)}
+                </select>
+              </Field>
+              {preview.label_column && preview.label_names ? (
+                <p className="rounded-lg bg-teal-light/60 px-3 py-2.5 text-xs leading-5 text-teal-dark">已识别 {preview.label_names.length} 个类别：{preview.label_names.join('、')}。进入实验后可查看真实类别与预测簇的对照。</p>
+              ) : (
+                <p className="rounded-lg bg-mist px-3 py-2.5 text-xs leading-5 text-ink-muted">当前不评估标签一致率。聚类、责任度、AIC 和 BIC 仍可正常使用；若文件另有类别列，可在上方选择。</p>
+              )}
+              <div><span className="text-xs font-medium text-ink-muted">参与建模的候选数值字段</span><div className="mt-2 flex flex-wrap gap-1.5">{preview.columns.map((column) => <span key={column} className="rounded-md border border-line bg-paper px-2 py-1 font-mono text-xs text-ink-soft">{column}</span>)}</div></div>
+              <button type="button" disabled={busy} onClick={() => { onLoad(preview); onOpenChange(false) }} className="flex min-h-11 w-full cursor-pointer items-center justify-center rounded-md bg-teal px-4 text-sm font-semibold text-paper transition hover:bg-teal-dark disabled:opacity-60">使用这份数据并初始化实验</button>
+            </section>}
+
             <div className="rounded-lg border border-line p-4 text-sm leading-6 text-ink-soft">
-              <strong className="text-ink">数据隐私：</strong>文件仅发送到当前计算服务并保存在内存中，不会写入数据库；服务重启或休眠后需重新上传。超过 1,500 条记录会固定随机抽样以保证交互流畅。
+              <strong className="text-ink">数据隐私：</strong>文件仅发送到当前计算服务并保存在内存中，不会写入数据库；服务重启或休眠后需重新上传。超过 1,500 条记录会固定随机抽样，标签与样本会按相同顺序保留。
             </div>
           </div>
         )}

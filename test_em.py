@@ -255,6 +255,51 @@ class APITests(unittest.TestCase):
         self.assertIsNone(metrics["accuracy"])
         self.assertIsNone(initialized_body["frame"]["correct_mask"])
 
+    def test_csv_label_detection_and_selection(self):
+        def upload(content, label_column=None):
+            data = {"file": (io.BytesIO(content.encode()), "labels.csv")}
+            if label_column is not None:
+                data["label_column"] = label_column
+            return self.client.post("/api/dataset/upload", data=data, content_type="multipart/form-data")
+
+        content = "a,b,species\n" + "\n".join(
+            f"{i},{i % 4},{'setosa' if i < 6 else 'versicolor'}" for i in range(12)
+        )
+        detected = upload(content)
+        self.assertEqual(detected.status_code, 200)
+        uploaded = detected.get_json()
+        self.assertEqual(uploaded["columns"], ["a", "b"])
+        self.assertEqual(uploaded["label_column"], "species")
+        self.assertEqual(uploaded["label_names"], ["setosa", "versicolor"])
+        self.assertEqual(uploaded["true_labels"], [0] * 6 + [1] * 6)
+        self.assertIn("species", uploaded["label_columns"])
+
+        initialized = self.client.post("/api/em/init", json={
+            "dataset_id": uploaded["id"], "features": ["a", "b"], "preprocess": "none", "config": {"k": 2},
+        })
+        self.assertEqual(initialized.status_code, 200)
+        body = initialized.get_json()
+        self.assertIsNotNone(body["frame"]["correct_mask"])
+        self.assertIsNotNone(body["metrics"]["accuracy"])
+
+        without_label = upload(content, "")
+        self.assertEqual(without_label.status_code, 200)
+        self.assertIsNone(without_label.get_json()["true_labels"])
+        self.assertIsNone(without_label.get_json()["label_column"])
+
+        numeric_label = "a,b,class\n" + "\n".join(f"{i},{i % 4},{i % 3}" for i in range(12))
+        numeric = upload(numeric_label)
+        self.assertEqual(numeric.status_code, 200)
+        numeric_body = numeric.get_json()
+        self.assertEqual(numeric_body["columns"], ["a", "b"])
+        self.assertEqual(numeric_body["label_column"], "class")
+        self.assertEqual(numeric_body["label_names"], ["0", "1", "2"])
+
+        invalid = upload(content, "missing")
+        self.assertEqual(invalid.status_code, 400)
+        unique = "a,b,identifier\n" + "\n".join(f"{i},{i % 4},row-{i}" for i in range(12))
+        self.assertEqual(upload(unique, "identifier").status_code, 400)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

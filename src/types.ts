@@ -33,6 +33,9 @@ export interface Dataset {
   rows: number
   dropped_rows: number
   true_labels: number[] | null
+  label_column: string | null
+  label_names: string[] | null
+  label_columns: string[]
   preview: number[][]
   stats: DatasetStats[]
 }
@@ -101,6 +104,7 @@ export interface ExperimentRecord {
   id: string
   createdAt: string
   datasetName: string
+  datasetId?: string
   config: EMConfig
   features: string[]
   preprocess: string

@@ -11,6 +11,7 @@ interface Props {
   showEllipses: boolean
   colorByTruth: boolean
   showCorrectness: boolean
+  projection?: [number, number]
   selectedPoint: number | null
   onSelectPoint: (index: number) => void
 }
@@ -90,7 +91,7 @@ function OneDimensionalPlot({ points, frame, features, colors, showCorrectness, 
   )
 }
 
-export function ScatterPlot(props: Props) {
+function ScatterPlot2D(props: Props) {
   const { points, frame, features, colors, trueLabels, showEllipses, colorByTruth, showCorrectness, selectedPoint, onSelectPoint } = props
   const dimension = points[0]?.length ?? 0
   const scales = useMemo(() => {
@@ -174,4 +175,27 @@ export function ScatterPlot(props: Props) {
       {correctness && <CorrectnessLegend frame={frame} />}
     </svg>
   )
+}
+
+
+export function ScatterPlot(props: Props) {
+  const [xIndex, yIndex] = props.projection ?? [0, 1]
+  const dimension = props.points[0]?.length ?? 0
+  if (dimension < 2 || (xIndex === 0 && yIndex === 1)) return <ScatterPlot2D {...props} />
+
+  const projectedFrame = props.frame ? {
+    ...props.frame,
+    means: props.frame.means.map((mean) => [mean[xIndex], mean[yIndex]]),
+    covariances: props.frame.covariances.map((covariance) => [
+      [covariance[xIndex][xIndex], covariance[xIndex][yIndex]],
+      [covariance[yIndex][xIndex], covariance[yIndex][yIndex]],
+    ]),
+  } : null
+
+  return <ScatterPlot2D
+    {...props}
+    points={props.points.map((point) => [point[xIndex], point[yIndex]])}
+    frame={projectedFrame}
+    features={[props.features[xIndex], props.features[yIndex]]}
+  />
 }

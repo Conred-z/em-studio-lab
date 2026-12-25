@@ -414,6 +414,9 @@ def dataset_summary(dataset: dict):
         "rows": len(X),
         "dropped_rows": dataset.get("dropped_rows", 0),
         "true_labels": dataset.get("true_labels"),
+        "label_column": dataset.get("label_column"),
+        "label_names": dataset.get("label_names"),
+        "label_columns": dataset.get("label_columns", []),
         "preview": X[:6].tolist(),
         "stats": [
             {"name": name, "mean": float(X[:, i].mean()), "std": float(X[:, i].std()), "min": float(X[:, i].min()), "max": float(X[:, i].max())}
@@ -484,7 +487,7 @@ def generate_dataset(payload: dict):
     return dataset_summary(dataset)
 
 
-def parse_upload(file):
+def parse_upload(file, label_column=None, detect_label=True):
     raw = file.read()
     try:
         text = raw.decode("utf-8-sig")
@@ -496,9 +499,37 @@ def parse_upload(file):
     rows = list(reader)
     if len(rows) < 10:
         raise APIError("数据集至少需要 10 行记录。")
+    if label_column is not None and label_column not in reader.fieldnames:
+        raise APIError("所选真实标签列不存在，请重新选择。")
+
+    def column_values(column):
+        return [(row.get(column) or "").strip() for row in rows]
+
+    def is_label_candidate(column):
+        values = [value for value in column_values(column) if value]
+        unique = set(values)
+        return (
+            len(values) >= len(rows) * 0.8
+            and 2 <= len(unique) <= 32
+            and len(unique) <= max(2, len(rows) // 2)
+        )
+
+    label_columns = [column for column in reader.fieldnames if is_label_candidate(column)]
+    common_label_names = {"label", "class", "species", "target", "category", "type", "truth", "truelabel", "类别", "标签", "真实类别", "品种"}
+    if label_column is not None and not is_label_candidate(label_column):
+        raise APIError("真实标签列需包含 2–32 种非空类别，且不能是近似逐行唯一的标识列。")
+    if detect_label and label_column is None:
+        for column in label_columns:
+            normalized = column.strip().lower().replace("_", "").replace("-", "").replace(" ", "")
+            if normalized in common_label_names:
+                label_column = column
+                break
+
     numeric_columns = []
     for column in reader.fieldnames:
-        values = [row.get(column, "").strip() for row in rows if row.get(column, "").strip()]
+        if column == label_column:
+            continue
+        values = [value for value in column_values(column) if value]
         if not values:
             continue
         valid = 0
@@ -510,26 +541,42 @@ def parse_upload(file):
         if valid / len(values) >= 0.8:
             numeric_columns.append(column)
     if not numeric_columns:
-        raise APIError("未识别到数值字段，请上传带表头的 CSV 文件。")
-    clean = []
+        raise APIError("未识别到数值字段，请检查特征列与真实标签列的选择。")
+
+    clean, clean_labels = [], []
     for row in rows:
+        label = (row.get(label_column) or "").strip() if label_column else None
+        if label_column and not label:
+            continue
         try:
             values = [float(row[column]) for column in numeric_columns]
             if np.isfinite(values).all():
                 clean.append(values)
+                clean_labels.append(label)
         except (ValueError, TypeError):
             continue
     if len(clean) < 10:
         raise APIError("完整数值记录不足 10 行，请检查缺失值与字段格式。")
     if len(clean) > 1500:
         rng = np.random.default_rng(42)
-        clean = np.asarray(clean)[np.sort(rng.choice(len(clean), 1500, replace=False))].tolist()
+        indices = np.sort(rng.choice(len(clean), 1500, replace=False)).tolist()
+        clean = [clean[index] for index in indices]
+        clean_labels = [clean_labels[index] for index in indices]
+
     dataset_id = uuid.uuid4().hex
     dataset = {
         "id": dataset_id, "name": file.filename or "上传数据.csv", "source": "upload",
         "columns": numeric_columns, "matrix": np.asarray(clean, dtype=float),
-        "dropped_rows": len(rows) - len(clean),
+        "dropped_rows": len(rows) - len(clean), "label_columns": label_columns,
     }
+    if label_column:
+        label_names = list(dict.fromkeys(clean_labels))
+        label_indices = {name: index for index, name in enumerate(label_names)}
+        dataset.update({
+            "label_column": label_column,
+            "label_names": label_names,
+            "true_labels": [label_indices[label] for label in clean_labels],
+        })
     DATASETS[dataset_id] = dataset
     return dataset_summary(dataset)
 
@@ -622,7 +669,9 @@ def dataset_upload():
         raise APIError("请选择一个 CSV 文件。")
     if not file.filename.lower().endswith(".csv"):
         raise APIError("当前支持带表头的 CSV 文件。")
-    return jsonify(parse_upload(file))
+    detect_label = "label_column" not in request.form
+    label_column = request.form.get("label_column", "").strip() or None
+    return jsonify(parse_upload(file, label_column, detect_label))
 
 
 @app.post("/api/em/init")

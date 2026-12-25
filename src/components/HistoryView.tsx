@@ -26,7 +26,7 @@ export function HistoryView({ records, onLoad, onDelete, onClear }: Props) {
             <span className="font-mono text-xs font-normal text-ink-muted">{records.length} / {MAX_EXPERIMENT_RECORDS}</span>
           </div>
           <h1 className="text-3xl font-bold text-ink">实验记录</h1>
-          <p className="mt-3 max-w-2xl text-sm leading-7 text-ink-muted">运行至收敛会自动保存，也可以在实验台随时保存当前进度。记录保存在当前浏览器中，不包含上传的数据文件。</p>
+          <p className="mt-3 max-w-2xl text-sm leading-7 text-ink-muted">运行至收敛会自动保存。记录不包含上传的数据文件；当前数据匹配时，载入记录会自动重算并直接显示最终结果。</p>
         </div>
         {records.length > 0 && (
           <div className="flex gap-2">
@@ -40,7 +40,7 @@ export function HistoryView({ records, onLoad, onDelete, onClear }: Props) {
         <div className="mt-10 flex min-h-72 flex-col items-center justify-center rounded-lg border border-dashed border-line bg-paper p-8 text-center">
           <History size={32} className="mb-4 text-ink-muted" />
           <h2 className="text-lg font-semibold text-ink">还没有保存的实验</h2>
-          <p className="mt-2 max-w-md text-sm leading-6 text-ink-muted">返回实验台，点击“保存记录”即可留下当前进度；运行至收敛也会自动记录。</p>
+          <p className="mt-2 max-w-md text-sm leading-6 text-ink-muted">返回实验台，运行至收敛即可自动保存实验记录。</p>
         </div>
       ) : (
         <div className="mt-8 overflow-hidden rounded-lg border border-line bg-paper">
@@ -84,7 +84,7 @@ export function HistoryView({ records, onLoad, onDelete, onClear }: Props) {
                       <td className="px-4 py-4 text-right font-mono">{formatNumber(record.silhouette, 3)}</td>
                       <td className="px-4 py-4">
                         <div className="flex justify-end gap-1">
-                          <button type="button" title="将参数应用到当前数据" onClick={() => onLoad(record)} className="flex min-h-10 cursor-pointer items-center gap-1 rounded px-2 text-xs font-medium text-teal transition hover:bg-teal-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal/25"><RotateCcw size={14} />载入参数</button>
+                          <button type="button" title="数据匹配时自动重新计算并显示最终结果" onClick={() => onLoad(record)} className="flex min-h-10 cursor-pointer items-center gap-1 whitespace-nowrap rounded px-2 text-xs font-medium text-teal transition hover:bg-teal-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal/25"><RotateCcw size={14} />载入并显示结果</button>
                           <button type="button" title="删除此记录" aria-label={`删除 ${record.datasetName} 的实验记录`} onClick={() => onDelete(record.id)} className="flex min-h-10 w-10 cursor-pointer items-center justify-center rounded text-ink-muted transition hover:bg-orange-light hover:text-orange-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange/25"><Trash2 size={15} /></button>
                         </div>
                       </td>
