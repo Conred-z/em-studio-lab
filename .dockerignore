@@ -4,6 +4,7 @@ dist
 .gitignore
 .npm-cache
 .visual-check
+.qa
 __pycache__
 *.pyc
 .venv
